@@ -320,8 +320,8 @@ class _UploadPlaylistState extends State<UploadPlaylist>
       setState(() => _isUploading = true);
       final res = await apiService.hitPostApi(
         reqData: {
-          "name": "new",
-          "m3uUrl": "http://munich48718.wd.business-cloud-8.ru/get.php?username=22e69cd74847&password=69869ef8a5&type=m3u_plus&output=ts",
+          "name": "newdddd",
+          "m3uUrl": "http://cf.business-cloud-8.ru/get.php?username=cccf4f92bdb8&password=9d014791dd&type=m3u_plus&output=ts",
         },
         endpoint: "/api/playlist/m3u",
       );

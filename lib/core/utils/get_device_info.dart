@@ -68,6 +68,7 @@ Future<Map<String, String>> _getTizenInfo() async {
   log('📺 Platform is Tizen');
 
   final prefs = await SharedPreferences.getInstance();
+  const storage = FlutterSecureStorage();
   debugPrint('💾 SharedPreferences initialized');
 
   final tizenInfo = await DeviceInfoPluginTizen().tizenInfo;
@@ -81,7 +82,21 @@ Future<Map<String, String>> _getTizenInfo() async {
 
   debugPrint('📺 Final Device Model: $model');
 
+  // Persist Tizen Device ID in FlutterSecureStorage as well as SharedPreferences
+  // so it survives .tpk reinstalls just like deviceSecret / token.
   String? id = prefs.getString('tizen_device_id');
+  if (id == null || id.isEmpty) {
+    id = await storage.read(key: 'tizen_device_id');
+    if (id != null && id.isNotEmpty) {
+      await prefs.setString('tizen_device_id', id);
+      debugPrint('✅ Restored Tizen Device ID from secure storage');
+    }
+  } else {
+    final secureId = await storage.read(key: 'tizen_device_id');
+    if (secureId == null || secureId.isEmpty) {
+      await storage.write(key: 'tizen_device_id', value: id);
+    }
+  }
 
   if (id == null || id.isEmpty) {
     debugPrint('🆕 No saved Tizen Device ID. Generating UUID...');
@@ -89,6 +104,7 @@ Future<Map<String, String>> _getTizenInfo() async {
     id = const Uuid().v4();
 
     await prefs.setString('tizen_device_id', id);
+    await storage.write(key: 'tizen_device_id', value: id);
 
     debugPrint('💾 New Tizen Device ID saved');
   } else {

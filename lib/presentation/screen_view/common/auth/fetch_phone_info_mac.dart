@@ -140,9 +140,13 @@ class _FetchPhoneInfoMacState extends State<FetchPhoneInfoMac>
       final userData1 = await SharedPref.getUserDeviceInfo();
       isStatusActive = await SharedPref.getUserDeviceStatus();
 
+      final fingerprint = (userData1['mac'] as String? ?? '').isNotEmpty
+          ? userData1['mac'] as String
+          : macAddress;
+
       // API 1: Boot-time Validation (Lightweight)
       final userData = await apiService.hitPostApi(
-        reqData: {'fingerprint': userData1['mac']},
+        reqData: {'fingerprint': fingerprint},
         endpoint: Endpoints.checkDeviceStatus,
       );
 
@@ -250,7 +254,7 @@ class _FetchPhoneInfoMacState extends State<FetchPhoneInfoMac>
 
         if (!isStatusActive) {
           final getDeviceKey = await apiService.hitPostApi(
-            reqData: {'deviceId': userData1['mac']},
+            reqData: {'deviceId': fingerprint},
             endpoint: Endpoints.generateDeviceKeyEndpoint,
           );
           deviceKey = getDeviceKey.data?['activationKey'] ?? "";
@@ -390,7 +394,8 @@ class _FetchPhoneInfoMacState extends State<FetchPhoneInfoMac>
       macAddress = computedMac;
     }
 
-    if (data['deviceSecret'].isEmpty || data['deviceSecret'] == null) {
+    final savedSecret = data['deviceSecret'] as String? ?? '';
+    if (savedSecret.isEmpty) {
       final res = await apiService.hitPostApi(
         reqData: {
           "deviceId": computedMac,
@@ -404,13 +409,17 @@ class _FetchPhoneInfoMacState extends State<FetchPhoneInfoMac>
         log("api reponse data register0------> ${res.data}");
       }
       if (res.isSuccess) {
-        SharedPref.setUserDeviceInfo(
+        final registeredId = res.data['deviceId']?.toString() ?? "";
+        final registeredToken = res.data['token']?.toString() ?? "";
+        await SharedPref.setUserDeviceInfo(
           macAddress: computedMac,
-          deviceId: res.data['deviceId'],
+          deviceId: registeredId,
           status: "",
-          token: res.data['token'] ?? "",
+          token: registeredToken,
           deviceSecret: res.data['deviceSecret'] ?? "",
         );
+        deviceId = registeredId;
+        token = registeredToken;
       } else {
         if (res.data['status'] == 409) {
           debugPrint("😀😀😀😀😀😂");
@@ -421,10 +430,13 @@ class _FetchPhoneInfoMacState extends State<FetchPhoneInfoMac>
       setState(() {});
     } else {
       // Device already registered. macAddress was already set above from computed value.
-      // Also sync from SharedPrefs in case computed and stored differ.
+      // Also sync from SharedPrefs in case computed and stored differ, or backfill if empty.
       final storedMac = (data['mac'] as String? ?? '');
       if (storedMac.isNotEmpty) {
         macAddress = storedMac;
+      } else if (computedMac.isNotEmpty) {
+        await SharedPref.setMacAddress(computedMac);
+        macAddress = computedMac;
       }
       return;
     }

@@ -276,43 +276,68 @@ class _WisePlayerTVHomeScreenState extends State<WisePlayerTVHomeScreen>
     if (mounted) setState(() {});
   }
 
- Future<void> _fetchDeviceInfo() async {
-  print('🚀 ========== TV DEVICE INFO START ==========');
+  Future<void> _fetchDeviceInfo() async {
+    print('🚀 ========== TV DEVICE INFO START ==========');
 
-  final info = await getDeviceInfo();
+    final info = await getDeviceInfo();
 
-  final computed = info['macLikeId'] ?? '';
+    final computed = info['macLikeId'] ?? '';
 
-  // 📱 Print device information
-  print('📱 Device Model: ${info['model']}');
-  print('🤖 Android Version: ${info['androidVersion']}');
-  print('💻 Platform: ${info['plateform']}');
-  print('🆔 Computed Device ID: $computed');
+    // 📱 Print device information
+    print('📱 Device Model: ${info['model']}');
+    print('🤖 Android Version: ${info['androidVersion']}');
+    print('💻 Platform: ${info['plateform']}');
+    print('🆔 Computed Device ID: $computed');
 
-  if (computed.isNotEmpty) {
-    macAddress = computed;
-    print('📡 Updated MAC Address: $macAddress');
+    if (computed.isNotEmpty) {
+      macAddress = computed;
+      print('📡 Updated MAC Address: $macAddress');
+    }
+
+    // 📦 Fetch saved device information
+    final saved = await SharedPref.getUserDeviceInfo();
+
+    print('📦 Saved Device Info: $saved');
+    print('🆔 Saved Device ID: ${saved['deviceId']}');
+    print('📡 Saved MAC Address: ${saved['mac']}');
+    print('🔑 Saved Token: ${saved['token']}');
+    print('🔐 Saved Device Secret: ${saved['deviceSecret']}');
+
+    final storedMac = saved['mac'] as String? ?? '';
+
+    if (storedMac.isNotEmpty) {
+      macAddress = storedMac;
+      print('✅ Using Saved MAC Address: $macAddress');
+    } else if (computed.isNotEmpty) {
+      // Backfill mac into storage if SharedPreferences was wiped while
+      // FlutterSecureStorage retained deviceSecret/token.
+      await SharedPref.setMacAddress(computed);
+      macAddress = computed;
+      print('💾 Backfilled MAC Address into storage: $macAddress');
+    }
+
+    // 🔐 Check whether device registration is required
+    if (saved['deviceSecret'] == null ||
+        (saved['deviceSecret'] as String).isEmpty) {
+      await _registerDevice(computed, info);
+    } else {
+      if ((saved['deviceId'] as String? ?? '').isNotEmpty) {
+        deviceId = saved['deviceId'];
+      }
+      if ((saved['token'] as String? ?? '').isNotEmpty) {
+        token = saved['token'];
+      }
+      print('✅ TV Device Already Registered.');
+      print('🔐 Existing Device Secret Found.');
+    }
+
+    print('🏁 ========== TV DEVICE INFO END ==========');
   }
 
-  // 📦 Fetch saved device information
-  final saved = await SharedPref.getUserDeviceInfo();
-
-  print('📦 Saved Device Info: $saved');
-  print('🆔 Saved Device ID: ${saved['deviceId']}');
-  print('📡 Saved MAC Address: ${saved['mac']}');
-  print('🔑 Saved Token: ${saved['token']}');
-  print('🔐 Saved Device Secret: ${saved['deviceSecret']}');
-
-  final storedMac = saved['mac'] as String? ?? '';
-
-  if (storedMac.isNotEmpty) {
-    macAddress = storedMac;
-    print('✅ Using Saved MAC Address: $macAddress');
-  }
-
-  // 🔐 Check whether device registration is required
-  if (saved['deviceSecret'] == null ||
-      (saved['deviceSecret'] as String).isEmpty) {
+  Future<bool> _registerDevice(
+    String computed,
+    Map<String, String> info,
+  ) async {
     print('⚠️ Device Secret Missing. Starting Registration...');
     print(
       '📤 Registration Request: ${{"deviceId": computed, "deviceModel": info['model'] ?? "", "osVersion": info['androidVersion'] ?? "", "platform": info['plateform'] ?? ""}}',
@@ -336,18 +361,26 @@ class _WisePlayerTVHomeScreenState extends State<WisePlayerTVHomeScreen>
     }
 
     if (res.isSuccess) {
+      final registeredId = res.data['deviceId']?.toString() ?? "";
+      final registeredToken = res.data['token']?.toString() ?? "";
+      final registeredSecret = res.data['deviceSecret']?.toString() ?? "";
+
       print('🎉 TV Device Registered Successfully!');
-      print('🆔 Registered Device ID: ${res.data['deviceId']}');
-      print('🔑 Received Token: ${res.data['token']}');
-      print('🔐 Received Device Secret: ${res.data['deviceSecret']}');
+      print('🆔 Registered Device ID: $registeredId');
+      print('🔑 Received Token: $registeredToken');
+      print('🔐 Received Device Secret: $registeredSecret');
 
       await SharedPref.setUserDeviceInfo(
         macAddress: computed,
-        deviceId: res.data['deviceId'] ?? "",
+        deviceId: registeredId,
         status: "",
-        token: res.data['token'] ?? "",
-        deviceSecret: res.data['deviceSecret'] ?? "",
+        token: registeredToken,
+        deviceSecret: registeredSecret,
       );
+
+      macAddress = computed;
+      deviceId = registeredId;
+      token = registeredToken;
 
       print('💾 Device information saved successfully.');
 
@@ -358,29 +391,47 @@ class _WisePlayerTVHomeScreenState extends State<WisePlayerTVHomeScreen>
       print('📡 Updated MAC Address: ${updated['mac']}');
       print('🔑 Updated Token: ${updated['token']}');
       print('🔐 Updated Device Secret: ${updated['deviceSecret']}');
+      return true;
     } else {
       print('🚫 TV Device Registration Failed!');
       print('📛 Error: ${res.error}');
       print('TV Login with MAC failed: ${res.error}');
+      return false;
     }
-  } else {
-    print('✅ TV Device Already Registered.');
-    print('🔐 Existing Device Secret Found.');
   }
-
-  print('🏁 ========== TV DEVICE INFO END ==========');
-}
 
   Future<void> _checkUserStatus() async {
     try {
       final userData = await SharedPref.getUserDeviceInfo();
       _isStatusActive = await SharedPref.getUserDeviceStatus();
 
+      final fingerprint = (userData['mac'] as String? ?? '').isNotEmpty
+          ? userData['mac'] as String
+          : macAddress;
+
       // API 1: Boot-time Validation (Lightweight)
-      final res = await _apiService.hitPostApi(
-        reqData: {'fingerprint': userData['mac']},
+      var res = await _apiService.hitPostApi(
+        reqData: {'fingerprint': fingerprint},
         endpoint: Endpoints.checkDeviceStatus,
       );
+
+      // If stored secret belonged to an older wiped UUID/MAC, re-register once
+      if (!res.isSuccess &&
+          res.data is Map &&
+          (res.data['message']?.toString().toLowerCase().contains(
+                'not found',
+              ) ??
+              false) &&
+          fingerprint.isNotEmpty) {
+        final info = await getDeviceInfo();
+        final registered = await _registerDevice(fingerprint, info);
+        if (registered) {
+          res = await _apiService.hitPostApi(
+            reqData: {'fingerprint': fingerprint},
+            endpoint: Endpoints.checkDeviceStatus,
+          );
+        }
+      }
 
       if (res.isSuccess) {
         bool liveAllowed = (res.data?['allowed'] ?? false) as bool;
@@ -475,7 +526,7 @@ class _WisePlayerTVHomeScreenState extends State<WisePlayerTVHomeScreen>
 
         if (!_isStatusActive) {
           final getDeviceKey = await _apiService.hitPostApi(
-            reqData: {'deviceId': userData['mac']},
+            reqData: {'deviceId': fingerprint},
             endpoint: Endpoints.generateDeviceKeyEndpoint,
           );
           _deviceKey = getDeviceKey.data?['activationKey'] ?? '';
@@ -1263,6 +1314,7 @@ class _WisePlayerTVHomeScreenState extends State<WisePlayerTVHomeScreen>
                 size: 14,
               ),
               const SizedBox(width: 6),
+
               Text(
                 s.scanOrTapHint,
                 style: TextStyle(

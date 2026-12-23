@@ -13,24 +13,39 @@ class SharedPref {
     required String deviceSecret,
   }) async {
     SharedPreferences pref = await SharedPreferences.getInstance();
-    pref.setString('mac', macAddress);
-    pref.setString('status', status);
-    
+    await pref.setString('mac', macAddress);
+    await pref.setString('status', status);
+
+    await _secureStorage.write(key: 'mac', value: macAddress);
     await _secureStorage.write(key: 'deviceId', value: deviceId);
     await _secureStorage.write(key: 'token', value: token); // SECURE
     await _secureStorage.write(key: 'deviceSecret', value: deviceSecret);
     return null;
   }
 
+  static Future<void> setMacAddress(String macAddress) async {
+    SharedPreferences pref = await SharedPreferences.getInstance();
+    await pref.setString('mac', macAddress);
+    await _secureStorage.write(key: 'mac', value: macAddress);
+  }
+
   static Future<Map<String, dynamic>> getUserDeviceInfo() async {
     SharedPreferences pref = await SharedPreferences.getInstance();
     String secureToken = await _secureStorage.read(key: 'token') ?? '';
     String secureDeviceId = await _secureStorage.read(key: 'deviceId') ?? '';
-    String secureDeviceSecret = await _secureStorage.read(key: 'deviceSecret') ?? '';
-    
+    String secureDeviceSecret =
+        await _secureStorage.read(key: 'deviceSecret') ?? '';
+    String mac = pref.getString('mac') ?? '';
+    if (mac.isEmpty) {
+      mac = await _secureStorage.read(key: 'mac') ?? '';
+      if (mac.isNotEmpty) {
+        await pref.setString('mac', mac);
+      }
+    }
+
     Map<String, String> userinfo = {
       'deviceId': secureDeviceId,
-      'mac': pref.getString('mac') ?? '',
+      'mac': mac,
       'status': pref.getString('status') ?? '',
       'token': secureToken, // SECURE
       'deviceSecret': secureDeviceSecret,
